@@ -11,6 +11,7 @@ import {
 	updateVariableValuesFromState as updateVariablesFromState,
 } from './variables.js'
 import { initPresets as definePresets } from './presets.js'
+import { KeyedQueue } from './keyedQueue.js'
 import { PresetPtt } from './presetPtt.js'
 import { UpgradeScripts } from './upgrades.js'
 import type {
@@ -124,6 +125,7 @@ export type ModuleSchema = {
 export class TalkToMeCompanionInstance extends InstanceBase<ModuleSchema> {
 	config: ModuleConfig
 	http: AxiosInstance | null
+	httpsAgent: https.Agent | null = null
 	socket: Socket | null
 	pollTimer: NodeJS.Timeout | null
 	offlineFlashTimer: NodeJS.Timeout | null
@@ -150,6 +152,7 @@ export class TalkToMeCompanionInstance extends InstanceBase<ModuleSchema> {
 	pendingDefinitionRefresh: boolean
 	pendingFeedbackChecks: Set<string>
 	private readonly presetPtt = new PresetPtt()
+	private readonly talkQueue = new KeyedQueue()
 	private connectionAttempt = new AbortController()
 	private connectionTask = Promise.resolve()
 
@@ -209,6 +212,7 @@ export class TalkToMeCompanionInstance extends InstanceBase<ModuleSchema> {
 	async destroy(): Promise<void> {
 		this.connectionAttempt.abort()
 		this.presetPtt.reset()
+		this.talkQueue.reset()
 		await this.connectionTask
 		this.connectionState = 'disconnected'
 		this.updateStatus(InstanceStatus.Disconnected, 'Connection stopped')
@@ -224,6 +228,7 @@ export class TalkToMeCompanionInstance extends InstanceBase<ModuleSchema> {
 	private scheduleReconnect(config: ModuleConfig): void {
 		this.connectionAttempt.abort()
 		this.presetPtt.reset()
+		this.talkQueue.reset()
 		const attempt = new AbortController()
 		this.connectionAttempt = attempt
 		// Companion's init acknowledgement must finish even when HTTP requests time out.
@@ -415,11 +420,21 @@ export class TalkToMeCompanionInstance extends InstanceBase<ModuleSchema> {
 			validateStatus: () => true,
 		}
 
-		axiosConfig.httpsAgent = new https.Agent({
+		this.destroyHttpClient()
+		// Reuse sockets so button presses skip TCP/TLS setup and host name lookups.
+		this.httpsAgent = new https.Agent({
+			keepAlive: true,
 			rejectUnauthorized: !this.config.allowSelfSigned,
 		})
+		axiosConfig.httpsAgent = this.httpsAgent
 
 		this.http = axios.create(axiosConfig)
+	}
+
+	destroyHttpClient(): void {
+		this.http = null
+		this.httpsAgent?.destroy()
+		this.httpsAgent = null
 	}
 
 	async reconnect(signal: AbortSignal): Promise<void> {
@@ -517,7 +532,7 @@ export class TalkToMeCompanionInstance extends InstanceBase<ModuleSchema> {
 			this.socket = null
 		}
 
-		this.http = null
+		this.destroyHttpClient()
 		this.authToken = ''
 		this.reauthPromise = null
 		this.resetAuthContext()
@@ -1659,11 +1674,15 @@ export class TalkToMeCompanionInstance extends InstanceBase<ModuleSchema> {
 			payload.targetId = targetUserId
 		}
 
-		if (inputKey && options.tapToLock === true && (action === 'press' || action === 'release')) {
-			const presetKey = JSON.stringify([inputKey, targetType, payload.targetId])
-			return this.presetPtt.run(presetKey, action, async (tapToLock) =>
-				this.sendTalkCommand(userId, { ...payload, tapToLock }),
-			)
+		if (inputKey && (action === 'press' || action === 'release')) {
+			const buttonKey = JSON.stringify([inputKey, targetType, payload.targetId])
+			if (options.tapToLock === true) {
+				return this.presetPtt.run(buttonKey, action, async (tapToLock) =>
+					this.sendTalkCommand(userId, { ...payload, tapToLock }),
+				)
+			}
+			// Without this a slow press can reach the server after its release and leave talk stuck on.
+			return this.talkQueue.run(buttonKey, async () => this.sendTalkCommand(userId, payload))
 		}
 		await this.sendTalkCommand(userId, payload)
 	}

@@ -69,3 +69,90 @@ test('presets tag a paired short press on release and keep a longer hold momenta
 	)
 	assert.equal(new Set(requests.map(({ inputKey }) => inputKey)).size, 1)
 })
+
+function stubTalkRequests(instance, handler) {
+	const requests = []
+	instance.apiRequest = async (_method, _path, payload) => {
+		requests.push(payload.action)
+		await handler(payload)
+		return { status: 200, data: {} }
+	}
+	instance.updateVariableValuesFromState = () => {}
+	instance.checkFeedbacks = () => {}
+	return requests
+}
+
+test('a plain release waits until its press has reached the server', async () => {
+	const instance = await makeInstance()
+	let finishPress
+	const pressDone = new Promise((resolve) => (finishPress = resolve))
+	const requests = stubTalkRequests(instance, (payload) => (payload.action === 'press' ? pressDone : undefined))
+	const options = { userId: 1, targetType: 'conference', targetConferenceId: 2 }
+	const event = { controlId: 'button', surfaceId: 'deck' }
+
+	const pressed = instance.executeTalkCommand({ ...options, action: 'press' }, event)
+	const released = instance.executeTalkCommand({ ...options, action: 'release' }, event)
+	await new Promise((resolve) => setImmediate(resolve))
+	assert.deepEqual(requests, ['press'])
+
+	finishPress()
+	await Promise.all([pressed, released])
+	assert.deepEqual(requests, ['press', 'release'])
+	assert.equal(instance.talkQueue.size, 0)
+})
+
+test('a plain release is still sent when its press fails', async () => {
+	const instance = await makeInstance()
+	const requests = stubTalkRequests(instance, (payload) => {
+		if (payload.action === 'press') throw new Error('timeout')
+	})
+	const options = { userId: 1, targetType: 'conference', targetConferenceId: 2 }
+	const event = { controlId: 'button', surfaceId: 'deck' }
+
+	const pressed = instance.executeTalkCommand({ ...options, action: 'press' }, event)
+	const released = instance.executeTalkCommand({ ...options, action: 'release' }, event)
+	await assert.rejects(pressed, /timeout/)
+	await released
+	assert.deepEqual(requests, ['press', 'release'])
+})
+
+test('different buttons do not wait for each other', async () => {
+	const instance = await makeInstance()
+	const requests = stubTalkRequests(instance, (payload) =>
+		payload.action === 'press' ? new Promise(() => {}) : undefined,
+	)
+	const options = { userId: 1, targetType: 'conference', targetConferenceId: 2 }
+
+	void instance.executeTalkCommand({ ...options, action: 'press' }, { controlId: 'a', surfaceId: 'deck' })
+	await instance.executeTalkCommand({ ...options, action: 'release' }, { controlId: 'b', surfaceId: 'deck' })
+	assert.deepEqual(requests, ['press', 'release'])
+})
+
+test('the HTTP client keeps connections alive and closes them on cleanup', async () => {
+	const instance = await makeInstance()
+	instance.config = { ...instance.config, host: 'talktome.local', port: 443, allowSelfSigned: true }
+	instance.createHttpClient()
+	const first = instance.httpsAgent
+	assert.equal(first.keepAlive, true)
+	assert.equal(first.options.rejectUnauthorized, false)
+	assert.equal(instance.http.defaults.httpsAgent, first)
+
+	let destroyed = 0
+	const destroy = first.destroy.bind(first)
+	first.destroy = () => {
+		destroyed += 1
+		destroy()
+	}
+	instance.config = { ...instance.config, allowSelfSigned: false }
+	instance.createHttpClient()
+	assert.equal(destroyed, 1)
+	assert.notEqual(instance.httpsAgent, first)
+	assert.equal(instance.httpsAgent.options.rejectUnauthorized, true)
+
+	instance.updateStatus = () => {}
+	instance.updateVariableValuesFromState = () => {}
+	instance.checkFeedbacks = () => {}
+	await instance.cleanup({ keepState: true })
+	assert.equal(instance.http, null)
+	assert.equal(instance.httpsAgent, null)
+})
