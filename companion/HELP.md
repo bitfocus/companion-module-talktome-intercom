@@ -4,6 +4,11 @@ Control a talktome intercom server from Companion.
 
 ## Release notes
 
+### v1.4.1
+
+- Reuses HTTPS connections and sends PTT press and release commands in order. Commands still queued from a previous connection are discarded on reconnect.
+- Press an Audio rotary preset to mute or unmute its target. Reinsert existing Audio presets to update their button actions.
+
 ### v1.3.1
 
 - Added Production selection for production-scoped users, targets, realtime state and tally.
