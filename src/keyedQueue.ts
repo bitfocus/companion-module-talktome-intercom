@@ -1,20 +1,26 @@
 /** Run tasks that share a key one after another, in the order they were queued. */
 export class KeyedQueue {
-	private readonly tails = new Map<string, Promise<void>>()
+	private tails = new Map<string, Promise<void>>()
 
 	async run(key: string, task: () => Promise<void>): Promise<void> {
 		// A failed task must not block the ones queued after it (a release still follows a failed press).
-		const queued = (this.tails.get(key) ?? Promise.resolve()).catch(() => {}).then(task)
-		this.tails.set(key, queued)
+		const tails = this.tails
+		const queued = (tails.get(key) ?? Promise.resolve())
+			.catch(() => {})
+			.then(async () => {
+				// A reset invalidates tasks still waiting on the previous connection.
+				if (this.tails === tails) await task()
+			})
+		tails.set(key, queued)
 		try {
 			await queued
 		} finally {
-			if (this.tails.get(key) === queued) this.tails.delete(key)
+			if (tails.get(key) === queued) tails.delete(key)
 		}
 	}
 
 	reset(): void {
-		this.tails.clear()
+		this.tails = new Map()
 	}
 
 	get size(): number {

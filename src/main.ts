@@ -617,12 +617,15 @@ export class TalkToMeCompanionInstance extends InstanceBase<ModuleSchema> {
 	}
 
 	async apiRequest(method: string, path: string, data?: unknown): Promise<AxiosResponse> {
+		const signal = this.connectionAttempt.signal
+		signal.throwIfAborted()
 		if (!this.http) {
 			this.createHttpClient()
 		}
+		const http = this.http!
 		const headers = this.getAuthHeaders()
 
-		const response = await this.http!.request({
+		const response = await http.request({
 			method,
 			url: path,
 			data,
@@ -631,9 +634,11 @@ export class TalkToMeCompanionInstance extends InstanceBase<ModuleSchema> {
 
 		if (response.status === 401) {
 			if (this.usesCredentialAuth()) {
+				signal.throwIfAborted()
 				await this.refreshCredentialSession()
+				signal.throwIfAborted()
 				const retryHeaders = this.getAuthHeaders()
-				const retryResponse = await this.http!.request({
+				const retryResponse = await http.request({
 					method,
 					url: path,
 					data,
@@ -1688,11 +1693,13 @@ export class TalkToMeCompanionInstance extends InstanceBase<ModuleSchema> {
 	}
 
 	private async sendTalkCommand(userId: number, payload: CommandPayload): Promise<void> {
+		const signal = this.connectionAttempt.signal
 		const { targetType } = payload
 		let response: AxiosResponse
 		try {
 			response = await this.apiRequest('POST', `/api/v1/companion/users/${userId}/talk`, payload)
 		} catch (error) {
+			if (signal.aborted) return
 			const companionError = toCompanionError(error)
 			if (companionError.statusCode === 409) {
 				const result = asObject(companionError.responseData)
@@ -1717,6 +1724,7 @@ export class TalkToMeCompanionInstance extends InstanceBase<ModuleSchema> {
 			}
 			throw companionError
 		}
+		if (signal.aborted) return
 		const result = asObject(response.data)
 		const nestedResult = asObject(result.result)
 		const status = asString(result.status) || (response.status === 202 ? 'pending' : 'ok')

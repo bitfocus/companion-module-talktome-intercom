@@ -116,6 +116,80 @@ test('a plain release is still sent when its press fails', async () => {
 	assert.deepEqual(requests, ['press', 'release'])
 })
 
+test('a queued release from the old connection is skipped after switching servers', async () => {
+	const instance = await makeInstance()
+	instance.config = { ...instance.config, host: 'old.local' }
+	instance.reconnect = async () => {}
+	const started = Promise.withResolvers()
+	const oldPress = Promise.withResolvers()
+	const destinations = []
+	stubTalkRequests(instance, async ({ action }) => {
+		destinations.push([instance.config.host, action])
+		if (instance.config.host === 'old.local') {
+			started.resolve()
+			await oldPress.promise
+		}
+	})
+	const options = { userId: 1, targetType: 'conference', targetConferenceId: 2 }
+	const event = { controlId: 'button', surfaceId: 'deck' }
+
+	const pressed = instance.executeTalkCommand({ ...options, action: 'press' }, event)
+	const released = instance.executeTalkCommand({ ...options, action: 'release' }, event)
+	await started.promise
+	await instance.configUpdated({ ...instance.config, host: 'new.local' }, {})
+	await instance.connectionTask
+
+	await instance.executeTalkCommand({ ...options, action: 'press' }, event)
+	oldPress.resolve()
+	await Promise.all([pressed, released])
+	await instance.executeTalkCommand({ ...options, action: 'release' }, event)
+	assert.deepEqual(destinations, [
+		['old.local', 'press'],
+		['new.local', 'press'],
+		['new.local', 'release'],
+	])
+})
+
+test('a talk command awaiting reauthentication is not retried on a new server', async () => {
+	const instance = await makeInstance()
+	instance.config = { ...instance.config, host: 'old.local', authMode: 'credentials' }
+	instance.authToken = 'old-test-token'
+	const refreshing = Promise.withResolvers()
+	const oldRefresh = Promise.withResolvers()
+	const destinations = []
+	instance.http = {
+		request: async () => {
+			destinations.push('old.local')
+			return { status: 401 }
+		},
+	}
+	instance.refreshCredentialSession = async () => {
+		refreshing.resolve()
+		await oldRefresh.promise
+	}
+	instance.reconnect = async () => {
+		instance.http = {
+			request: async () => {
+				destinations.push('new.local')
+				return { status: 200, data: {} }
+			},
+		}
+	}
+	instance.updateVariableValuesFromState = () => {}
+	instance.checkFeedbacks = () => {}
+	const options = { userId: 1, targetType: 'conference', targetConferenceId: 2, action: 'press' }
+	const event = { controlId: 'button', surfaceId: 'deck' }
+
+	const pressed = instance.executeTalkCommand(options, event)
+	await refreshing.promise
+	await instance.configUpdated({ ...instance.config, host: 'new.local' }, {})
+	await instance.connectionTask
+	oldRefresh.resolve()
+	await pressed
+
+	assert.deepEqual(destinations, ['old.local'])
+})
+
 test('different buttons do not wait for each other', async () => {
 	const instance = await makeInstance()
 	const requests = stubTalkRequests(instance, (payload) =>

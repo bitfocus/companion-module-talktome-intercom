@@ -42,6 +42,8 @@ Fill in these settings in the module configuration:
 
 In `User login` mode, the visible users and generated presets depend on the scope returned by the talktome server for that account.
 
+If Windows intermittently takes several seconds to resolve `intercom.local`, enter the server's IPv4 address in `Server Host`. Use `127.0.0.1` when Companion and Talktome run on the same machine.
+
 ## Productions
 
 The `Production` setting applies to the complete Companion module instance. Users, conferences, feeds, target assignments, presets, actions, feedbacks, realtime state and tally are all loaded and controlled in that Production context.
