@@ -244,16 +244,6 @@ export function initPresets(self: TalkToMeCompanionInstance, deps: PresetDeps): 
 			} else if (target.targetType === 'user') {
 				audioCommandOptions.targetUserId = target.targetId
 			}
-			const talkCommandOptions =
-				target.targetType === 'feed'
-					? null
-					: {
-							userId,
-							targetType: target.targetType,
-							targetConferenceId: target.targetType === 'conference' ? target.targetId : defaultConferenceId,
-							targetUserId: target.targetType === 'user' ? target.targetId : userId,
-						}
-
 			const audioFeedbacks: CompanionPresetFeedback<ModuleSchema['feedbacks']>[] = [
 				{
 					feedbackId: 'connection_ok',
@@ -377,30 +367,13 @@ export function initPresets(self: TalkToMeCompanionInstance, deps: PresetDeps): 
 
 			const audioSteps = [
 				{
-					down: talkCommandOptions
-						? [
-								{
-									actionId: 'send_talk_command',
-									options: {
-										...talkCommandOptions,
-										action: 'press',
-										tapToLock: true,
-									},
-								},
-							]
-						: [],
-					up: talkCommandOptions
-						? [
-								{
-									actionId: 'send_talk_command',
-									options: {
-										...talkCommandOptions,
-										action: 'release',
-										tapToLock: true,
-									},
-								},
-							]
-						: [],
+					down: [
+						{
+							actionId: 'mute_target',
+							options: audioCommandOptions,
+						},
+					],
+					up: [],
 					rotate_left: [
 						{
 							actionId: 'change_target_volume',
@@ -747,8 +720,7 @@ export function initPresets(self: TalkToMeCompanionInstance, deps: PresetDeps): 
 		structure.push({
 			id: `user_${userId}`,
 			name: userName,
-			description:
-				'Buttons with a volume gauge support rotary volume control. Turn left or right to adjust the target volume.',
+			description: 'Turn the rotary encoder to adjust target volume. Press it to mute or unmute the target.',
 			definitions: userPresetKeys,
 		})
 	}

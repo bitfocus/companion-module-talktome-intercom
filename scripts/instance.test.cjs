@@ -70,6 +70,47 @@ test('presets tag a paired short press on release and keep a longer hold momenta
 	assert.equal(new Set(requests.map(({ inputKey }) => inputKey)).size, 1)
 })
 
+test('rotary presets mute on press and regular talk presets keep tap-to-lock', async () => {
+	const instance = await makeInstance()
+	instance.getScopedUsers = () => [{ id: 1, name: 'Operator' }]
+	const targets = [
+		{ targetType: 'conference', targetId: 2, name: 'Conference', option: 'targetConferenceId' },
+		{ targetType: 'user', targetId: 3, name: 'Operator 2', option: 'targetUserId' },
+		{ targetType: 'feed', targetId: 4, name: 'Feed', option: 'targetFeedId' },
+	]
+	instance.userTargets.set(1, targets)
+	let presets
+	instance.setPresetDefinitions = (_sections, definitions) => {
+		presets = definitions
+	}
+	instance.initPresets()
+
+	for (const { targetType, targetId, option } of targets) {
+		const key = `user_1_target_${targetType}_${targetId}`
+		for (const {
+			steps: [step],
+		} of presets[`${key}_audio`].variants) {
+			assert.deepEqual(
+				step.down.map(({ actionId }) => actionId),
+				['mute_target'],
+			)
+			assert.equal(step.down[0].options[option], targetId)
+			assert.deepEqual(step.up, [])
+			assert.equal(step.rotate_left[0].options.action, 'volume-down')
+			assert.equal(step.rotate_right[0].options.action, 'volume-up')
+		}
+		if (targetType === 'feed') continue
+		for (const {
+			steps: [step],
+		} of presets[`${key}_ptt`].variants) {
+			assert.equal(step.down[0].actionId, 'send_talk_command')
+			assert.equal(step.down[0].options.tapToLock, true)
+			assert.equal(step.up[0].options.action, 'release')
+			assert.equal(step.up[0].options.tapToLock, true)
+		}
+	}
+})
+
 function stubTalkRequests(instance, handler) {
 	const requests = []
 	instance.apiRequest = async (_method, _path, payload) => {
