@@ -271,3 +271,86 @@ test('the HTTP client keeps connections alive and closes them on cleanup', async
 	assert.equal(instance.http, null)
 	assert.equal(instance.httpsAgent, null)
 })
+
+async function cachedLookupWith(resolveAll, clock = { now: 0 }) {
+	// eslint-disable-next-line n/no-unpublished-import
+	const { createCachedLookup } = await import('../dist/cachedLookup.js')
+	let calls = 0
+	const lookup = createCachedLookup(
+		(hostname, options, callback) => {
+			calls += 1
+			resolveAll(hostname, options, callback)
+		},
+		60_000,
+		() => clock.now,
+	)
+	const ask = (options) =>
+		new Promise((resolve, reject) =>
+			lookup('intercom.local', options, (error, address, family) =>
+				error ? reject(error) : resolve(options.all ? address : { address, family }),
+			),
+		)
+	return { ask, clock, calls: () => calls }
+}
+
+const v4 = { address: '192.168.1.20', family: 4 }
+const v6 = { address: 'fe80::20', family: 6 }
+
+test('the host lookup is answered from the cache after the first connection', async () => {
+	const { ask, calls } = await cachedLookupWith((_host, options, callback) => {
+		assert.equal(options.all, true)
+		callback(null, [v4, v6])
+	})
+	assert.deepEqual(await ask({ all: true }), [v4, v6])
+	assert.deepEqual(await ask({}), v4)
+	assert.deepEqual(await ask({ family: 6 }), v6)
+	assert.deepEqual(await ask({ family: 'IPv4', all: true }), [v4])
+	assert.equal(calls(), 1)
+})
+
+test('an expired host lookup answers from the cache and refreshes once in the background', async () => {
+	let address = v4
+	const pending = []
+	const { ask, clock, calls } = await cachedLookupWith((_host, _options, callback) => pending.push(callback))
+	const first = ask({})
+	pending.shift()(null, [address])
+	assert.deepEqual(await first, v4)
+
+	clock.now = 60_000
+	address = { address: '192.168.1.21', family: 4 }
+	assert.deepEqual(await ask({}), v4)
+	assert.deepEqual(await ask({}), v4)
+	assert.equal(calls(), 2)
+	pending.shift()(null, [address])
+	assert.deepEqual(await ask({}), address)
+	assert.equal(calls(), 2)
+})
+
+test('a failed host lookup refresh keeps the last known address', async () => {
+	let fail = false
+	const { ask, clock } = await cachedLookupWith((_host, _options, callback) =>
+		fail ? callback(Object.assign(new Error('timeout'), { code: 'ETIMEOUT' }), []) : callback(null, [v4]),
+	)
+	assert.deepEqual(await ask({}), v4)
+	fail = true
+	clock.now = 60_000
+	assert.deepEqual(await ask({}), v4)
+	assert.deepEqual(await ask({}), v4)
+})
+
+test('a host lookup without any address reports the error', async () => {
+	const { ask } = await cachedLookupWith((_host, _options, callback) =>
+		callback(Object.assign(new Error('getaddrinfo ENOTFOUND intercom.local'), { code: 'ENOTFOUND' }), []),
+	)
+	await assert.rejects(ask({}), { code: 'ENOTFOUND' })
+	const v4Only = await cachedLookupWith((_host, _options, callback) => callback(null, [v4]))
+	await assert.rejects(v4Only.ask({ family: 6 }), { code: 'ENOTFOUND' })
+})
+
+test('the HTTP client resolves the host through the cached lookup', async () => {
+	const instance = await makeInstance()
+	instance.config = { ...instance.config, host: 'intercom.local', port: 443 }
+	instance.createHttpClient()
+	assert.equal(typeof instance.httpsAgent.options.lookup, 'function')
+	instance.destroyHttpClient()
+})

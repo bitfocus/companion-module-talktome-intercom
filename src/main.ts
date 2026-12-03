@@ -11,6 +11,7 @@ import {
 	updateVariableValuesFromState as updateVariablesFromState,
 } from './variables.js'
 import { initPresets as definePresets } from './presets.js'
+import { createCachedLookup } from './cachedLookup.js'
 import { KeyedQueue } from './keyedQueue.js'
 import { PresetPtt } from './presetPtt.js'
 import { UpgradeScripts } from './upgrades.js'
@@ -425,6 +426,8 @@ export class TalkToMeCompanionInstance extends InstanceBase<ModuleSchema> {
 		this.httpsAgent = new https.Agent({
 			keepAlive: true,
 			rejectUnauthorized: !this.config.allowSelfSigned,
+			// Remember the server address so new sockets skip slow .local lookups on Windows.
+			lookup: createCachedLookup(),
 		})
 		axiosConfig.httpsAgent = this.httpsAgent
 

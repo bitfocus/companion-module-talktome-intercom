@@ -47,7 +47,7 @@ Fill in these settings in the module configuration:
 
 In `User login` mode, the visible users and generated presets depend on the scope returned by the talktome server for that account.
 
-If Windows intermittently takes several seconds to resolve `intercom.local`, enter the server's IPv4 address in `Server Host`. Use `127.0.0.1` when Companion and Talktome run on the same machine.
+The module remembers the address of `Server Host` after the first lookup and refreshes it in the background, so a slow `intercom.local` lookup on Windows only delays connecting, not button presses. If even connecting is too slow, enter the server's IPv4 address instead. Use `127.0.0.1` when Companion and Talktome run on the same machine.
 
 ## Productions
 
